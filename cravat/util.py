@@ -2,20 +2,53 @@ import re
 import os
 import importlib
 import sys
+from itertools import chain, islice
+
 import oyaml as yaml
 import chardet
 import gzip
 import types
 import inspect
 import logging
-from distutils.version import LooseVersion
+from looseversion import LooseVersion
 from cravat.cravat_util import max_version_supported_for_migration
 import sqlite3
-import pkg_resources
+import importlib.metadata
 import datetime
 import argparse
 from types import SimpleNamespace
 import math
+
+
+def batched(iterable, n):
+    """
+    group the iterator into a new iterator of batches of size n.
+
+    backfill for python 3.12 itertools.batched. borrowed from python.org discussion
+    https://discuss.python.org/t/add-batching-function-to-itertools-module/19357/19?page=2
+    """
+    it = iter(iterable)
+    for first in it:
+        batch = chain((first,), islice(it, n - 1))
+        yield batch
+        next(islice(batch, n, n), None)
+
+def discretize_scalar(score, cutoffs):
+    """Locate the location of `score` in a list[tuple(float, str)] of
+    `cutoffs`, where the float cutoff is the maximum value, inclusive
+    of the value, for that label. The last tuple should typically have
+    `float("inf")` as the cutoff, otherwise the function may retun
+    `None`
+
+    The cutoffs must be sorted in increasing value.
+    """
+    prev_cutoff = None
+    for cutoff, label in cutoffs:
+        if score <= cutoff:
+            return label
+        if prev_cutoff is not None and prev_cutoff > cutoff:
+            raise ValueError("cutoffs are not sorted")
+        prev_cutoff = cutoff
 
 
 def get_ucsc_bins(start, stop=None):
@@ -141,12 +174,12 @@ def aa_abbv_to_let(abbvs):
 
 
 tmap_re = re.compile(
-    "\*?(?P<transcript>[A-Z_]+\d+\.\d+):"
-    + "(?P<ref>[A-Z_\*]+)"
-    + "(?P<pos>\d+|NA)"
-    + "(?P<alt>[A-Z_\*]+)"
-    + "\((?P<so>\w+)\)"
-    + "\((?P<hugo>\w+)\)"
+    r"\*?(?P<transcript>[A-Z_]+\d+\.\d+):"
+    + r"(?P<ref>[A-Z_\*]+)"
+    + r"(?P<pos>\d+|NA)"
+    + r"(?P<alt>[A-Z_\*]+)"
+    + r"\((?P<so>\w+)\)"
+    + r"\((?P<hugo>\w+)\)"
 )
 
 codon_table = {
@@ -386,7 +419,7 @@ def detect_encoding(path):
 def is_compatible_version(dbpath):
     db = sqlite3.connect(dbpath)
     c = db.cursor()
-    oc_version = LooseVersion(pkg_resources.get_distribution("open-cravat").version)
+    oc_version = LooseVersion(importlib.metadata.distribution("open-cravat").version)
     sql = 'select colval from info where colkey="open-cravat"'
     c.execute(sql)
     r = c.fetchone()
@@ -473,6 +506,7 @@ def humanize_bytes(num, binary=False):
         quot_str = quot_str.rstrip("0").rstrip(".")
     return "{quotient} {unit}".format(quotient=quot_str, unit=unit)
 
+
 def write_log_msg(logger, e):
     if hasattr(e, "msg"):
         if type(e.msg) == list:
@@ -485,4 +519,3 @@ def write_log_msg(logger, e):
     else:
         logger.info(e)
         print(e)
-
